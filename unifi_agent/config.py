@@ -14,6 +14,7 @@ ALERT_SEVERITIES = "HIGH,VERY_HIGH,CRITICAL"
 ALERT_EVENTS = r"LOST|DOWN|FAIL|ERROR|OFFLINE|DISCONNECTED|ISOLATED|RESTART|REBOOT|FAILOVER|THREAT|INTRUSION|IPS_|OVERHEAT|POE_OVERLOAD"
 IGNORE_CATEGORIES = "CLIENT_DEVICES"
 ISOLATE_NETWORKS = r"iot|camera|guest|lab"  # networks that should have no way into the main LAN
+NO_MATCH = r"(?!)"
 
 
 def _int(name: str, default: int) -> int:
@@ -56,6 +57,13 @@ class Config:
     alert_severities: list[str] = field(default_factory=lambda: ALERT_SEVERITIES.split(","))
     alert_events: re.Pattern = field(default_factory=lambda: re.compile(ALERT_EVENTS, re.I))
     ignore_categories: list[str] = field(default_factory=lambda: IGNORE_CATEGORIES.split(","))
+
+    # 2.4 GHz health (0 turns a part off)
+    rf_busy_percent: int = 70  # alert when an AP's channel averages this busy over an hour
+    rf_retry_percent: int = 30  # a client at 1-2 Mbps retrying this much of its frames is "slow"
+    rf_flap_count: int = 5  # alert when a client drops off WiFi this often...
+    rf_flap_hours: int = 3  # ...within this many hours
+    rf_ignore_clients: re.Pattern = field(default_factory=lambda: re.compile(NO_MATCH))
 
     # Weekly recommendations digest (local time in `timezone`)
     timezone: str = "UTC"
@@ -101,6 +109,11 @@ class Config:
             alert_severities=[s.upper() for s in _list("ALERT_SEVERITIES", ALERT_SEVERITIES)],
             alert_events=_regex("ALERT_EVENTS", ALERT_EVENTS),
             ignore_categories=[s.upper() for s in _list("IGNORE_CATEGORIES", IGNORE_CATEGORIES)],
+            rf_busy_percent=max(0, _int("RF_BUSY_PERCENT", 70)),
+            rf_retry_percent=max(1, _int("RF_RETRY_PERCENT", 30)),
+            rf_flap_count=max(0, _int("RF_FLAP_COUNT", 5)),
+            rf_flap_hours=max(1, _int("RF_FLAP_HOURS", 3)),
+            rf_ignore_clients=_regex("RF_IGNORE_CLIENTS", NO_MATCH),
             timezone=os.environ.get("TIMEZONE", "").strip() or "UTC",
             digest_day=day,
             digest_time=_time("DIGEST_TIME", "09:00"),

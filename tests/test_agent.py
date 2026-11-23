@@ -1,4 +1,5 @@
 import copy
+import re
 import json
 from datetime import datetime
 
@@ -142,6 +143,133 @@ def test_a_failing_tool_keeps_its_alerts_open(tmp_path):
     assert unchecked == ("device:",) and keys(fs) == {"check:device"}
     n.send(fs, complete, unchecked)
     assert "device:d1:state" in st["notified"] and "Cleared" not in sent[-1]
+
+
+# --- 2.4 GHz health ---
+
+AP_A, AP_B = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+RF_DEVICES = [{"id": "a", "name": "Hallway AP", "mac_address": AP_A, "state": "ONLINE", "features": ["accessPoint"]},
+              {"id": "b", "name": "Outdoor AP", "mac_address": AP_B, "state": "ONLINE", "features": ["accessPoint"]},
+              {"id": "c", "name": "Core Switch", "mac_address": "02:00:00:00:00:0c", "state": "ONLINE",
+               "features": ["switching"]}]
+
+
+def radio(channel, busy, own=None, clients=20):
+    return {"radio_table_stats": [{"radio": "ng", "channel": channel, "cu_total": busy, "cu_self_rx": own if own is not None else busy - 10,
+                                   "cu_self_tx": 0, "cu_interf": 5, "num_sta": clients, "tx_power": 14},
+                                  {"radio": "na", "channel": 100, "cu_total": 99}]}
+
+
+def edge(hearing, heard, channel, signal):
+    return {"band": "ng", "ap_mac": hearing, "mac": heard, "channel": channel, "signal": signal}
+
+
+def drop(mac, name, ts_ms, band="ng", signal=-49):
+    return {"key": "CLIENT_DISCONNECTED_WIRELESS_2", "timestamp": ts_ms, "parameters": {
+        "CLIENT": {"id": mac, "name": name}, "RADIO_BAND": {"name": band}, "SIGNAL_STRENGTH": {"name": str(signal)},
+        "DEVICE": {"name": "Hallway AP"}, "WLAN": {"name": "iot"}}}
+
+
+def rf_mcp(radios, edges=(), health=(), events=()):
+    return FakeMCP(search_devices=RF_DEVICES, get_device_by_mac=None,
+                   list_site_internal_ap_neighbors_v2={"internal_neighbor_edges": list(edges)},
+                   list_client_rf_health=list(health), list_events=list(events),
+                   list_spectrum_interference=[{"radio": "ng", "channel": c, "utilization": u}
+                                               for c, u in ((1, 30), (6, 75), (11, 20))])
+
+
+def with_radios(mcp, radios):
+    real = mcp.call_tool
+
+    def call(name, arguments=None):
+        if name == "get_device_by_mac":
+            mcp.calls.append((name, arguments))
+            return copy.deepcopy(radios[arguments["mac"]])
+        return real(name, arguments)
+    mcp.call_tool = call
+    return mcp
+
+
+def test_rf_aps_sharing_a_channel_alert_only_when_they_hear_each_other(tmp_path):
+    from unifi_agent.rf import RFCheck
+    radios = {AP_A: radio(6, 40), AP_B: radio(6, 40)}
+    mcp = with_radios(rf_mcp(radios, [edge(AP_A, AP_B, 6, -51), edge(AP_B, AP_A, 6, -50)]), radios)
+    rf = RFCheck(mcp, cfg(tmp_path), State(str(tmp_path / "s.json")))
+    fs = {f.key: f for f in rf.run(1_000_000, RF_DEVICES)}
+    assert set(fs) == {"rf:cochannel:6"}
+    assert "Hallway AP and Outdoor AP share 2.4 GHz channel 6" in fs["rf:cochannel:6"].summary
+    assert "-50 dBm" in fs["rf:cochannel:6"].summary and "free now: 1, 11" in fs["rf:cochannel:6"].summary
+    far = with_radios(rf_mcp(radios, [edge(AP_A, AP_B, 6, -85)]), radios)
+    assert RFCheck(far, cfg(tmp_path), State(str(tmp_path / "t.json"))).run(1_000_000, RF_DEVICES) == []
+    apart = {AP_A: radio(11, 40), AP_B: radio(1, 40)}
+    moved = with_radios(rf_mcp(apart, [edge(AP_A, AP_B, 1, -51)]), apart)
+    assert RFCheck(moved, cfg(tmp_path), State(str(tmp_path / "u.json"))).run(1_000_000, RF_DEVICES) == []
+
+
+def test_rf_busy_airtime_needs_an_hour_average_clears_with_margin_and_survives_a_restart(tmp_path):
+    from unifi_agent.rf import RFCheck
+    radios = {AP_A: radio(6, 90, own=80), AP_B: radio(1, 30)}
+    mcp = with_radios(rf_mcp(radios), radios)
+    st = State(str(tmp_path / "s.json"))
+    rf, t = RFCheck(mcp, cfg(tmp_path), st), 1_000_000
+    for _ in range(6):  # 25 minutes of samples: not enough history yet
+        assert rf.run(t, RF_DEVICES) == []
+        t += 300
+    fs = {f.key: f for f in rf.run(t + 300, RF_DEVICES)}
+    assert set(fs) == {"rf:busy:Hallway AP"}
+    s = fs["rf:busy:Hallway AP"].summary
+    assert "90% busy over the last hour, 80 points of it its own 20 clients' traffic" in s
+    assert "channel 11 at 20% against 75%" in s  # hint from the last spectrum scan
+    st.save()
+    rf2 = RFCheck(mcp, cfg(tmp_path), State(str(tmp_path / "s.json")))  # restarted: the hour is remembered
+    radios[AP_A] = radio(6, 50, own=40)
+    t += 600
+    assert keys(rf2.run(t, RF_DEVICES)) == {"rf:busy:Hallway AP"}  # average still above 60 (70 - margin)
+    for _ in range(12):
+        t += 300
+        fs = rf2.run(t, RF_DEVICES)
+    assert fs == [] and rf2.mem["busy"] == []
+    assert rf2.snapshot["airtime"]["Hallway AP"]["busy_now"] == 50
+
+
+def test_rf_slow_clients_and_clients_that_keep_reconnecting(tmp_path):
+    from unifi_agent.rf import RFCheck
+    radios = {AP_A: radio(11, 30), AP_B: radio(1, 30)}
+    health = [{"mac": "c1", "name": "Plug", "ap_mac": AP_B, "radio": "ng", "signal": -79, "tx_rate": 1000, "tx_retry_pct": 39.7},
+              {"mac": "c2", "name": "TV", "ap_mac": AP_A, "radio": "ng", "signal": -55, "tx_rate": 65000, "tx_retry_pct": 35},
+              {"mac": "c3", "name": "Laptop", "ap_mac": AP_A, "radio": "na", "signal": -70, "tx_rate": 1000, "tx_retry_pct": 50}]
+    now = 1_000_000.0
+    ms = lambda minutes_ago: int((now - minutes_ago * 60) * 1000)
+    events = ([drop("w1", "Washer", ms(m)) for m in (5, 21, 37, 53, 69, 85)]
+              + [drop("s1", "Speaker", ms(m)) for m in (10, 50)]
+              + [drop("p1", "Phone", ms(m), band="na") for m in range(1, 9)]
+              + [drop("o1", "Old", ms(400))])
+    mcp = with_radios(rf_mcp(radios, health=health, events=events), radios)
+    st = State(str(tmp_path / "s.json"))
+    fs = {f.key: f for f in RFCheck(mcp, cfg(tmp_path), st).run(now, RF_DEVICES)}
+    assert set(fs) == {"rf:slow:Outdoor AP", "rf:reconnects:w1"}
+    assert "Plug (-79 dBm, 39.7% retried)" in fs["rf:slow:Outdoor AP"].summary
+    assert "Washer on iot dropped off WiFi 6 times in the last 3 h" in fs["rf:reconnects:w1"].summary
+    assert "median signal -49 dBm" in fs["rf:reconnects:w1"].summary
+    assert ("list_events", {"site_id": "default", "hours": 3, "limit": 3000, "event_type": "disconnected_wireless"}) in mcp.calls
+    mcp.r["list_events"] = events[:3]  # 3 drops: under 5, but over half of it, so the open alert stays
+    assert "rf:reconnects:w1" in keys(RFCheck(mcp, cfg(tmp_path), st).run(now, RF_DEVICES))
+    mcp.r["list_events"] = events[:2]
+    assert "rf:reconnects:w1" not in keys(RFCheck(mcp, cfg(tmp_path), st).run(now, RF_DEVICES))
+    quiet = cfg(tmp_path, rf_ignore_clients=re.compile("washer|plug", re.I))
+    mcp.r["list_events"] = events
+    assert RFCheck(mcp, quiet, State(str(tmp_path / "t.json"))).run(now, RF_DEVICES) == []
+
+
+def test_rf_check_runs_with_the_others_and_a_failure_keeps_its_alerts_open(tmp_path):
+    radios = {AP_A: radio(6, 40), AP_B: radio(6, 40)}
+    mcp = with_radios(rf_mcp(radios, [edge(AP_A, AP_B, 6, -51)]), radios)
+    st = State(str(tmp_path / "s.json"))
+    m = Monitor(mcp, cfg(tmp_path), st, Clock())
+    assert "rf:cochannel:6" in keys(m.run()[0])
+    mcp.r["list_site_internal_ap_neighbors_v2"] = ToolError("boom")
+    fs, complete, unchecked = m.run()
+    assert unchecked == ("rf:",) and "check:rf" in keys(fs) and complete
 
 
 def test_event_messages_fill_their_placeholders():

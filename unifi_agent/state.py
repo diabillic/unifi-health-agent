@@ -11,7 +11,8 @@ from typing import Any
 class State:
     # notified: alert dedupe · outage: when the server went unreachable, event baseline · offline: devices
     # not ONLINE since · seen_events: event ids · advice: the last delivered digest · schedule: last digest date
-    SECTIONS = ("notified", "outage", "offline", "seen_events", "advice", "schedule")
+    # rf: 2.4 GHz airtime samples and open RF alerts
+    SECTIONS = ("notified", "outage", "offline", "seen_events", "advice", "schedule", "rf")
 
     def __init__(self, path: str):
         self.path = path

@@ -49,6 +49,9 @@ def bus_tools(runtime: Runtime, monitor: Monitor, advisor: Advisor, state: State
     return runtime.common_tools(check_is_destructive=False) + [
         BusTool("unifi_status", "UniFi: every device with its state and firmware, the alerts that are open now, and "
                 "when the weekly recommendations digest runs.", schema(), status),
+        BusTool("unifi_wifi_24ghz", "UniFi: 2.4 GHz health from the last check: each AP's channel, airtime "
+                "(now and hour average, how much is its own clients), clients stuck at 1-2 Mbps, and clients that "
+                "keep dropping off WiFi.", schema(), lambda: monitor.rf.snapshot),
         BusTool("unifi_recommendations", "UniFi: run the best-practice checks now (WiFi security, firewall policy "
                 "order, network isolation, firmware, backups, port forwards) and list what to change, highest "
                 "priority first. id is what ADVICE_IGNORE takes to accept an item.", schema(), recommendations),

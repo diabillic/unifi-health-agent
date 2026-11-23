@@ -1,4 +1,5 @@
-"""Errors that alert right away: active UniFi alarms, devices offline, and error events in the log.
+"""Errors that alert right away: active UniFi alarms, devices offline, error events in the log, and
+2.4 GHz trouble (see rf.py).
 
 UniFi has no syslog over its API; its event log (list_events) is the log. Most of it is chatter
 (clients roaming, firewall blocks), so an event counts as an error when its severity is one of
@@ -19,6 +20,7 @@ import requests
 from .config import Config
 from .findings import Finding
 from .mcp import MCPClient, MCPError, ToolError
+from .rf import RFCheck
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -54,6 +56,7 @@ class Monitor:
     def __init__(self, mcp: MCPClient, cfg: Config, state: State, clock=time.time):
         self.mcp, self.cfg, self.state, self.clock = mcp, cfg, state, clock
         self.devices: list[dict] = []  # from the last check, for the agent bus
+        self.rf = RFCheck(mcp, cfg, state)
         self.last_check_at: float | None = None
 
     def is_error(self, e: dict) -> bool:
@@ -72,7 +75,8 @@ class Monitor:
         self.state["outage"].pop("mcp", None)
 
         findings, unchecked = [], []
-        for prefix, check in (("alarm:", self.alarms), ("device:", self.device_states), ("event:", self.events)):
+        for prefix, check in (("alarm:", self.alarms), ("device:", self.device_states), ("event:", self.events),
+                              ("rf:", lambda t: self.rf.run(t, self.devices))):
             try:
                 findings += check(now)
             except (ToolError, MCPError, requests.RequestException) as exc:

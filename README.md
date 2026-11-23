@@ -3,8 +3,9 @@
 Watches a UniFi network through the [UniFi MCP server](https://github.com/enuno/unifi-mcp-server)
 and posts to Discord (or any Apprise target):
 
-- **Errors, right away:** active UniFi alarms, devices that stay offline, and error events in
-  UniFi's event log.
+- **Errors, right away:** active UniFi alarms, devices that stay offline, error events in
+  UniFi's event log, and 2.4 GHz trouble (APs sharing a channel, busy airtime, slow or
+  reconnecting clients).
 - **Recommendations, weekly:** a digest of configuration changes that follow best practice
   (firewall policy order, network isolation, WiFi security, firmware, backups, port forwards),
   with an optional AI write-up that explains what to do first.
@@ -25,6 +26,25 @@ UniFi has no syslog over its API: its event log is the log, and most of it is ch
 blocks, clients roaming), which is why only errors are forwarded. Repeats of the same event in one
 check are merged ("×3"). The first run only records the events already there, so a backlog isn't
 replayed. While the server can't be read, nothing is reported as cleared.
+
+## 2.4 GHz health (every `POLL_MINUTES`)
+
+IoT devices mostly live on 2.4 GHz, and a full channel shows up as devices "dropping off the
+internet" for a minute: their cloud connections time out, often without a WiFi disconnect.
+
+| Check | Reported when | Cleared when |
+|---|---|---|
+| `rf:cochannel` | two APs' 2.4 GHz radios share a channel and hear each other at -80 dBm or better | they're on different channels |
+| `rf:busy` | an AP's 2.4 GHz channel averages `RF_BUSY_PERCENT` (70) busy over the last hour; says how much is its own clients and, from its last spectrum scan, whether 1, 6 or 11 is quieter | the average falls 10 points below |
+| `rf:slow` | clients on an AP are down to 1-2 Mbps (802.11b rates) and retry `RF_RETRY_PERCENT` (30) of their frames | none left |
+| `rf:reconnects` | a client drops off 2.4 GHz WiFi `RF_FLAP_COUNT` (5) times in `RF_FLAP_HOURS` (3) | it drops at most half as often |
+
+Airtime is sampled each check (`get_device_by_mac`), and needs 30 minutes of samples before it's
+judged. The samples and open alerts are kept in the state file, so a restart doesn't report them
+cleared. `RF_IGNORE_CLIENTS` (a regex on name or MAC) leaves clients out of the client checks, for
+appliances that reconnect on a timer. Set a threshold to 0 to turn that part off. The
+`unifi_wifi_24ghz` bus tool shows the last check: channels, airtime, slow clients and disconnect
+counts.
 
 ## Recommendations (weekly, `DIGEST_DAY` at `DIGEST_TIME`)
 
@@ -115,7 +135,7 @@ Actions**. The deploy job writes them to the container's `agent.env`.
 | `UNIFI_MCP_URL` | **yes** | The MCP server as the agent reaches it, e.g. `http://192.0.2.10:3000/mcp`. |
 | `AGENT_HOST`, `PRIORITY`, `BUS_HOST_PORT` | `AGENT_HOST` yes | See Deployment. |
 | `TIMEZONE`, `DIGEST_DAY`, `DIGEST_TIME` | no | Weekly digest schedule (default `UTC`, `sun`, `09:00`). |
-| `UNIFI_SITE`, `POLL_MINUTES`, `DEVICE_GRACE_MINUTES`, `ALERT_SEVERITIES`, `ALERT_EVENTS`, `IGNORE_CATEGORIES`, `ISOLATE_NETWORKS`, `BACKUP_MAX_DAYS`, `ADVICE_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL`, `NETWORK_NOTES`, `RENOTIFY_HOURS`, `AGENT_BUS_PORT`, `BOT_ALERT_URL` | no | See `.env.example` for each default. |
+| `UNIFI_SITE`, `POLL_MINUTES`, `DEVICE_GRACE_MINUTES`, `ALERT_SEVERITIES`, `ALERT_EVENTS`, `IGNORE_CATEGORIES`, `RF_BUSY_PERCENT`, `RF_RETRY_PERCENT`, `RF_FLAP_COUNT`, `RF_FLAP_HOURS`, `RF_IGNORE_CLIENTS`, `ISOLATE_NETWORKS`, `BACKUP_MAX_DAYS`, `ADVICE_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL`, `NETWORK_NOTES`, `RENOTIFY_HOURS`, `AGENT_BUS_PORT`, `BOT_ALERT_URL` | no | See `.env.example` for each default. |
 
 ## Agent bus (MCP for an assistant such as Hermes Agent)
 
