@@ -75,7 +75,7 @@ class Config:
 
     # AI write-up of the recommendations via OpenCode Go (off without a key)
     opencode_api_key: str = ""
-    opencode_model: str = "glm-5.2"
+    opencode_model: str = "glm-5.3"
     opencode_base_url: str = "https://opencode.ai/inference/go/openai/v1"
     network_notes: str = ""  # free text about this network, added to the write-up prompt
 
@@ -121,7 +121,7 @@ class Config:
             backup_max_days=max(1, _int("BACKUP_MAX_DAYS", 7)),
             advice_ignore=_list("ADVICE_IGNORE"),
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
-            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.2",
+            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",
             opencode_base_url=os.environ.get("OPENCODE_BASE_URL", "").strip() or "https://opencode.ai/inference/go/openai/v1",
             network_notes=os.environ.get("NETWORK_NOTES", "").strip(),
             state_path=os.environ.get("STATE_PATH", "").strip() or "/var/lib/unifi-agent/state.json",

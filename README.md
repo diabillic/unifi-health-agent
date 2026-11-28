@@ -69,7 +69,7 @@ rule (`wifi.pmf`) or one target (`wifi.wpa3:IoT WiFi`). The `unifi_recommendatio
 ids.
 
 With `OPENCODE_API_KEY` set, an [OpenCode Go](https://opencode.ai/go) model (`OPENCODE_MODEL`,
-default `glm-5.2`) turns the items into a short "what to do first" note. It sees only the findings
+default `glm-5.3`) turns the items into a short "what to do first" note. It sees only the findings
 and the settings each rule looked at (names, modes, counts): no passphrases, keys or MAC addresses.
 `NETWORK_NOTES` tells it what it should know ("the IoT SSID must stay WPA2"). Without a key, or if
 the call fails, the digest goes out with the rules' own wording. A digest that can't be delivered is
