@@ -567,3 +567,74 @@ def test_deploy_renders_every_setting_it_is_given():
     loop = re.search(r"for v in (.*?); do", run_block, re.S).group(1)
     written = set(re.findall(r"[A-Z_]+", loop))
     assert given - written == set(), f"passed to the step but never written to agent.env: {sorted(given - written)}"
+
+
+# --- hardening ---
+
+def test_seen_events_are_pruned_past_the_poll_window_and_idless_events_stay_distinct(tmp_path):
+    mcp, clock = FakeMCP(), Clock()
+    st = State(str(tmp_path / "s.json"))
+    m = Monitor(mcp, cfg(tmp_path), st, clock)
+    mcp.r["list_events"] = [event("a1", "CLIENT_DISCONNECTED_WIRELESS")]
+    m.run()
+    clock.now += 3 * 3600
+    mcp.r["list_events"] = []
+    m.run()
+    assert st["seen_events"] == {}  # an hour-window poll can't return it again
+    mcp.r["list_events"] = [event("a1", "CLIENT_DISCONNECTED_WIRELESS")]
+    m.run()
+    idless = [{**event(None, "DEVICE_LOST_CONTACT", category="DEVICES"), "timestamp": t} for t in (11, 22)]
+    for e in idless:
+        del e["id"]
+    mcp.r["list_events"] = idless[:1]
+    m.run()
+    mcp.r["list_events"] = idless[:1] + idless[1:]
+    assert len(m.run()[0]) == 1  # the later id-less event isn't dropped as "None"
+
+
+def test_idless_alarms_get_distinct_keys(tmp_path):
+    mcp = FakeMCP(list_alarms=[{"foo": 1}, {"foo": 2}])
+    fs = Monitor(mcp, cfg(tmp_path), State(str(tmp_path / "s.json")), Clock()).run()[0]
+    assert len(keys(fs)) == 2 and "alarm:None" not in keys(fs)
+
+
+def test_a_failing_digest_still_saves_state(tmp_path, monkeypatch):
+    import sys
+    from unifi_agent import __main__ as entry
+    saved = []
+    mcp = FakeMCP()
+    monkeypatch.setattr(sys, "argv", ["unifi_agent", "--once"])
+    monkeypatch.setattr(entry.Config, "from_env", classmethod(lambda c: cfg(tmp_path)))
+    monkeypatch.setattr(entry, "MCPClient", lambda *a, **k: mcp)
+    monkeypatch.setattr(entry, "digest_due", lambda *a: True)
+    monkeypatch.setattr(entry, "send_digest", lambda *a: (_ for _ in ()).throw(KeyError("boom")))
+    monkeypatch.setattr(entry.State, "save", lambda self: saved.append(1))
+    entry.main()
+    assert saved
+
+
+def test_mcp_client_malformed_replies_become_mcp_errors():
+    def client(reply):
+        return MCPClient("http://mcp/mcp", "tok", session=FakeHTTP(init_replies() + [reply]))
+    with pytest.raises(MCPError):
+        client(FakeResp(text="data: {not json\n", ctype="text/event-stream")).call_tool("list_alarms")
+    with pytest.raises(MCPError):
+        client(FakeResp(body={"jsonrpc": "2.0", "id": 3, "result": None})).call_tool("list_alarms")
+
+
+def test_rf_event_times_accept_seconds_ms_and_iso_and_samples_are_capped(tmp_path):
+    from unifi_agent.rf import _seconds
+    assert _seconds(1_700_000_000_000) == _seconds(1_700_000_000) == _seconds("1700000000000")
+    assert _seconds("2023-11-14T22:13:20Z") == 1_700_000_000
+    assert _seconds("garbage") == 0 and _seconds(None) == 0
+
+
+def test_rf_samples_per_ap_are_capped(tmp_path):
+    from unifi_agent.rf import RFCheck
+    radios = {AP_A: radio(6, 50), AP_B: radio(1, 30)}
+    st = State(str(tmp_path / "s.json"))
+    rf, t = RFCheck(with_radios(rf_mcp(radios), radios), cfg(tmp_path), st), 1_000_000
+    for _ in range(150):
+        rf.run(t, RF_DEVICES)
+        t += 1
+    assert len(st["rf"]["samples"][AP_A]) == 120

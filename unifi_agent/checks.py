@@ -10,6 +10,8 @@ records the events already there, so a backlog isn't replayed.
 from __future__ import annotations
 
 import logging
+import hashlib
+import json
 import math
 import re
 import time
@@ -26,7 +28,13 @@ from .state import State
 log = logging.getLogger(__name__)
 
 EVENT_WINDOW_HOURS = 1  # list_events takes whole hours; seen ids make the overlap harmless
-SEEN_DAYS = 7
+
+
+def event_id(e: dict) -> str:
+    """An event's id; without one, its name, message and timestamp (so id-less events stay distinct)."""
+    if e.get("id") is not None:
+        return str(e["id"])
+    return f"{e.get('event') or e.get('key')}|{render(e)}|{e.get('timestamp') or e.get('time')}"
 
 
 def as_list(data) -> list[dict]:
@@ -98,7 +106,10 @@ class Monitor:
     def alarms(self, now: float) -> list[Finding]:
         out = []
         for a in as_list(self.mcp.call_tool("list_alarms", {"site_id": self.cfg.site_id})):
-            ident = str(a.get("_id") or a.get("id") or a.get("key") or a.get("msg"))
+            ident = a.get("_id") or a.get("id") or a.get("key") or a.get("msg")
+            if not ident:  # nothing to name it by: a digest of its content
+                ident = hashlib.sha1(json.dumps(a, sort_keys=True, default=str).encode()).hexdigest()[:12]
+            ident = str(ident)
             text = a.get("msg") or a.get("message") or a.get("title") or a.get("key") or "alarm"
             out.append(Finding(f"alarm:{ident}", f"UniFi alarm: {text}", "error", details={"alarm": a}))
         return out
@@ -129,12 +140,12 @@ class Monitor:
         hours = max(EVENT_WINDOW_HOURS, math.ceil(self.cfg.poll_minutes * 2 / 60))
         rows = as_list(self.mcp.call_tool("list_events", {"site_id": self.cfg.site_id, "hours": hours, "limit": 1000}))
         seen = self.state["seen_events"]
-        for k in [k for k, ts in seen.items() if now - ts > SEEN_DAYS * 86400]:
+        for k in [k for k, ts in seen.items() if now - ts > (hours + 1) * 3600]:  # past the poll window
             del seen[k]
         baseline = not self.state["outage"].get("events_baselined")
-        new = [e for e in rows if str(e.get("id")) not in seen]
+        new = [e for e in rows if event_id(e) not in seen]
         for e in new:
-            seen[str(e.get("id"))] = now
+            seen[event_id(e)] = now
         if baseline:
             self.state["outage"]["events_baselined"] = now
             return []
@@ -144,7 +155,7 @@ class Monitor:
         for (name, text), count in groups.items():
             sample = next(e for e in errors if render(e) == text)
             sev = str(sample.get("severity") or "").upper()
-            out.append(Finding(f"event:{sample.get('id')}",
+            out.append(Finding(f"event:{event_id(sample)}",
                                f"{text}" + (f" (×{count})" if count > 1 else "") + f" [{name}]",
                                "error" if sev in self.cfg.alert_severities else "warning", once=True,
                                details={"event": sample, "count": count}))

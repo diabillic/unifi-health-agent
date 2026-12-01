@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import statistics
 from collections import defaultdict
+from datetime import datetime
 
 from .config import Config
 from .findings import Finding
@@ -39,6 +40,18 @@ def _int(v) -> int | None:
         return int(float(v))
     except (TypeError, ValueError):
         return None
+
+
+def _seconds(v) -> float:
+    """An event time in epoch seconds: epoch seconds or ms (number or numeric string), or an ISO string; 0 if unknown."""
+    try:
+        t = float(v)
+    except (TypeError, ValueError):
+        try:
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+    return t / 1000 if t > 1e11 else t
 
 
 class RFCheck:
@@ -116,6 +129,7 @@ class RFCheck:
             own = (_int(r.get("cu_self_rx")) or 0) + (_int(r.get("cu_self_tx")) or 0)
             q = [s for s in self.mem["samples"].get(mac, []) if now - s[0] <= WINDOW]
             q.append([now, total, own, _int(r.get("cu_interf")) or 0, _int(r.get("num_sta")) or 0])
+            q = q[-120:]
             self.mem["samples"][mac] = q
             avg = [statistics.mean(s[i] for s in q) for i in (1, 2, 3, 4)]
             report[aps[mac]] = {"channel": _int(r.get("channel")), "busy_now": total, "busy_avg": round(avg[0]),
@@ -191,7 +205,7 @@ class RFCheck:
             band = _param(e, "RADIO_BAND").get("name") or e.get("radio")
             client = _param(e, "CLIENT")
             mac = str(client.get("id") or e.get("user") or "").lower()
-            ts = (_int(e.get("timestamp") or e.get("time")) or 0) / 1000
+            ts = _seconds(e.get("timestamp") or e.get("time"))
             if band == BAND and mac and now - ts <= hours * 3600:
                 drops[mac].append(e)
         out, report = [], {}

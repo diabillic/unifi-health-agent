@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import threading
 from typing import Any
 
 import requests
@@ -36,6 +37,7 @@ class MCPClient:
                                   "Authorization": f"Bearer {token}"})
         self._ids = itertools.count(1)
         self._initialized = False
+        self._lock = threading.Lock()  # the bus thread and the main loop share one session
 
     def _post(self, body: dict) -> dict | None:
         resp = self.http.post(self.url, json=body, timeout=self.timeout)
@@ -52,11 +54,17 @@ class MCPClient:
         if "text/event-stream" in resp.headers.get("content-type", ""):
             for line in resp.text.splitlines():  # the response with our id; skip interleaved notifications
                 if line.startswith("data:") and line[5:].strip():
-                    msg = json.loads(line[5:])
-                    if msg.get("id") == body.get("id"):
+                    try:
+                        msg = json.loads(line[5:])
+                    except ValueError as exc:
+                        raise MCPError(f"malformed event-stream data: {exc}") from exc
+                    if isinstance(msg, dict) and msg.get("id") == body.get("id"):
                         return msg
             return None
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise MCPError(f"malformed JSON response: {exc}") from exc
 
     def _request(self, method: str, params: dict | None = None) -> Any:
         msg = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params or {}})
@@ -64,7 +72,10 @@ class MCPClient:
             raise MCPError(f"{method}: empty response")
         if "error" in msg:
             raise MCPError(f"{method}: {msg['error'].get('message', msg['error'])}")
-        return msg.get("result")
+        result = msg.get("result")
+        if not isinstance(result, dict):
+            raise MCPError(f"{method}: no result")
+        return result
 
     def _initialize(self) -> None:
         self.http.headers.pop("mcp-session-id", None)
@@ -76,6 +87,10 @@ class MCPClient:
 
     def call_tool(self, name: str, arguments: dict | None = None) -> Any:
         """Call a tool; returns its JSON result (or text). An empty result is None."""
+        with self._lock:
+            return self._call_tool(name, arguments)
+
+    def _call_tool(self, name: str, arguments: dict | None) -> Any:
         for attempt in (1, 2):
             if not self._initialized:
                 self._initialize()

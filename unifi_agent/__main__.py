@@ -35,7 +35,7 @@ def bus_tools(runtime: Runtime, monitor: Monitor, advisor: Advisor, state: State
     def status() -> dict:
         return {"devices": [{k: d.get(k) for k in ("name", "model", "state", "firmware_version", "firmware_updatable")}
                             for d in monitor.devices],
-                "open_alerts": [v["summary"] for v in state["notified"].values() if not v.get("once")],
+                "open_alerts": [v["summary"] for v in list(state["notified"].values()) if not v.get("once")],
                 "last_check": monitor.last_check_at,
                 "weekly_digest": f"{cfg.digest_day.title()} {cfg.digest_time} ({cfg.timezone}), last sent "
                                  f"{state['schedule'].get('digest') or 'never'}"}
@@ -107,11 +107,18 @@ def main() -> None:
             notifier.send(findings, complete, unchecked)
             runtime.record(findings, None)
             now = datetime.now(tz)
-            if digest_due(cfg, state["schedule"], now) and send_digest(advisor, notifier, cfg, writeups):
-                state["schedule"]["digest"] = now.date().isoformat()  # undelivered: tried again next check
-            state.save()
+            try:
+                if digest_due(cfg, state["schedule"], now) and send_digest(advisor, notifier, cfg, writeups):
+                    state["schedule"]["digest"] = now.date().isoformat()  # undelivered: tried again next check
+            except Exception:  # the digest must not cost the cycle its state save
+                log.exception("Digest failed")
         except Exception:  # keep the daemon alive; next cycle may succeed
             log.exception("Cycle crashed")
+        finally:
+            try:
+                state.save()
+            except Exception:
+                log.exception("State save failed")
         if args.once:
             return
         if runtime.wake.wait(cfg.poll_minutes * 60):
