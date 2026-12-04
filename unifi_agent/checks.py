@@ -60,6 +60,14 @@ def render(event: dict) -> str:
     return re.sub(r"\{([A-Z_]+)\}", name, str(text))
 
 
+def generated_mac(mac) -> bool:
+    """A locally administered MAC (made up by software, e.g. a macvlan interface), not a NIC's own."""
+    try:
+        return bool(int(str(mac).split(":")[0], 16) & 2)
+    except ValueError:
+        return False
+
+
 class Monitor:
     def __init__(self, mcp: MCPClient, cfg: Config, state: State, clock=time.time):
         self.mcp, self.cfg, self.state, self.clock = mcp, cfg, state, clock
@@ -72,6 +80,18 @@ class Monitor:
             return True
         return (str(e.get("category") or "").upper() not in self.cfg.ignore_categories
                 and bool(self.cfg.alert_events.search(str(e.get("event") or e.get("key") or ""))))
+
+    def expected_conflict(self, e: dict) -> bool:
+        """An IP conflict on an IP_CONFLICT_IGNORE address between generated MACs (at most one NIC's own):
+        a macvlan host shim, or a container that gets a new random MAC each start."""
+        if str(e.get("event") or e.get("key")) != "CLIENT_IP_CONFLICT":
+            return False
+        params = e.get("parameters") or {}
+        ip = (params.get("IP") or {}).get("id") if isinstance(params.get("IP"), dict) else None
+        clients = (params.get("CLIENTS") or {}).get("clients") if isinstance(params.get("CLIENTS"), dict) else None
+        if ip not in self.cfg.ip_conflict_ignore or not isinstance(clients, list) or not clients:
+            return False
+        return sum(not generated_mac(c.get("mac")) for c in clients if isinstance(c, dict)) <= 1
 
     def run(self) -> tuple[list[Finding], bool, tuple[str, ...]]:
         """(findings, complete, unchecked key prefixes). complete=False: the server couldn't be read."""
@@ -149,7 +169,7 @@ class Monitor:
         if baseline:
             self.state["outage"]["events_baselined"] = now
             return []
-        errors = [e for e in new if self.is_error(e)]
+        errors = [e for e in new if self.is_error(e) and not self.expected_conflict(e)]
         out = []
         groups = Counter((str(e.get("event") or e.get("key")), render(e)) for e in errors)
         for (name, text), count in groups.items():

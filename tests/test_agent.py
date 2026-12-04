@@ -86,6 +86,25 @@ def test_events_first_run_is_a_baseline_then_only_errors_alert(tmp_path):
     assert m.run()[0] == []  # already seen
 
 
+def conflict(ident, ip, *macs):
+    return {"id": ident, "event": "CLIENT_IP_CONFLICT", "key": "CLIENT_IP_CONFLICT", "severity": "HIGH",
+            "category": "UNIFI_DEVICES", "timestamp": 1, "message_raw": "Multiple devices are using the same {IP} IP address.",
+            "parameters": {"IP": {"id": ip, "name": ip}, "CLIENTS": {"clients": [{"ip": ip, "mac": m} for m in macs]}}}
+
+
+def test_expected_ip_conflicts_from_generated_macs_are_dropped(tmp_path):
+    mcp, clock = FakeMCP(), Clock()
+    m = Monitor(mcp, cfg(tmp_path, ip_conflict_ignore=["192.0.2.10", "192.0.2.20"]), State(str(tmp_path / "s.json")), clock)
+    m.run()  # baseline
+    mcp.r["list_events"] = [
+        conflict("c1", "192.0.2.10", "a6:00:00:00:00:01", "d2:00:00:00:00:02"),  # container, new random MAC
+        conflict("c2", "192.0.2.20", "00:1b:21:00:00:01", "02:00:00:00:00:03"),  # NIC vs its macvlan shim
+        conflict("c3", "192.0.2.20", "00:1b:21:00:00:01", "00:11:22:33:44:55"),  # a second real device
+        conflict("c4", "192.0.2.30", "a6:00:00:00:00:01", "d2:00:00:00:00:02"),  # an address not listed
+    ]
+    assert keys(m.run()[0]) == {"event:c3", "event:c4"}
+
+
 def test_device_offline_alerts_after_the_grace_period_and_clears(tmp_path):
     mcp, clock = FakeMCP(), Clock()
     st = State(str(tmp_path / "s.json"))
