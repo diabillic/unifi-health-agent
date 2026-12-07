@@ -126,6 +126,8 @@ class Monitor:
     def alarms(self, now: float) -> list[Finding]:
         out = []
         for a in as_list(self.mcp.call_tool("list_alarms", {"site_id": self.cfg.site_id})):
+            if self.expected_conflict(a):  # 10.x raises the conflict event as an alarm too
+                continue
             ident = a.get("_id") or a.get("id") or a.get("key") or a.get("msg")
             if not ident:  # nothing to name it by: a digest of its content
                 ident = hashlib.sha1(json.dumps(a, sort_keys=True, default=str).encode()).hexdigest()[:12]

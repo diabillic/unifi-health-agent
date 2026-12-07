@@ -24,7 +24,7 @@ It only reads. The MCP server should run read-only (`UNIFI_READ_ONLY=true`) with
 
 UniFi has no syslog over its API: its event log is the log, and most of it is chatter (firewall
 blocks, clients roaming), which is why only errors are forwarded. Repeats of the same event in one
-check are merged ("×3"). `IP_CONFLICT_IGNORE` lists IPs whose `CLIENT_IP_CONFLICT` events are
+check are merged ("×3"). `IP_CONFLICT_IGNORE` lists IPs whose `CLIENT_IP_CONFLICT` events (and the alarm UniFi raises for them) are
 expected: a host whose macvlan shim answers with a generated MAC, or a macvlan container that gets
 a new random MAC each start. Such an event is dropped only when at most one of the clashing MACs is a
 NIC's own (the rest locally administered), so a second real device on that IP still alerts. The first run only records the events already there, so a backlog isn't

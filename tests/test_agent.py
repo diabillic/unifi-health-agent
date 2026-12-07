@@ -105,6 +105,16 @@ def test_expected_ip_conflicts_from_generated_macs_are_dropped(tmp_path):
     assert keys(m.run()[0]) == {"event:c3", "event:c4"}
 
 
+def test_expected_ip_conflicts_are_dropped_from_alarms_too(tmp_path):
+    # Network 10.x raises the same system-log entry as an alarm while it's active.
+    mcp = FakeMCP(list_alarms=[
+        conflict("c1", "192.0.2.10", "c2:aa:3a:d5:54:15", "3a:ed:0c:47:a8:02"),  # container, new random MAC
+        conflict("c3", "192.0.2.10", "00:1b:21:00:00:01", "00:11:22:33:44:55"),  # two real devices
+    ])
+    m = Monitor(mcp, cfg(tmp_path, ip_conflict_ignore=["192.0.2.10"]), State(str(tmp_path / "s.json")), Clock())
+    assert keys(m.run()[0]) == {"alarm:c3"}
+
+
 def test_device_offline_alerts_after_the_grace_period_and_clears(tmp_path):
     mcp, clock = FakeMCP(), Clock()
     st = State(str(tmp_path / "s.json"))
