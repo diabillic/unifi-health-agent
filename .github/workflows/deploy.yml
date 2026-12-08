@@ -53,6 +53,8 @@ jobs:
 
       - name: Render agent.env
         env:
+          ALERT_RELAY_URL: ${{ vars.ALERT_RELAY_URL }}
+          ALERT_TOKEN: ${{ secrets.ALERT_TOKEN }}
           UNIFI_MCP_URL: ${{ vars.UNIFI_MCP_URL }}
           UNIFI_SITE: ${{ vars.UNIFI_SITE }}
           POLL_MINUTES: ${{ vars.POLL_MINUTES }}
@@ -84,7 +86,7 @@ jobs:
           mkdir -p stage/context
           cp -r unifi_agent requirements.txt Dockerfile .dockerignore stage/context/
           (umask 077; : > stage/agent.env)
-          for v in UNIFI_MCP_URL UNIFI_SITE POLL_MINUTES DEVICE_GRACE_MINUTES ALERT_SEVERITIES ALERT_EVENTS \
+          for v in ALERT_RELAY_URL ALERT_TOKEN UNIFI_MCP_URL UNIFI_SITE POLL_MINUTES DEVICE_GRACE_MINUTES ALERT_SEVERITIES ALERT_EVENTS \
                    IGNORE_CATEGORIES TIMEZONE DIGEST_DAY DIGEST_TIME ISOLATE_NETWORKS BACKUP_MAX_DAYS \
                    ADVICE_IGNORE OPENCODE_MODEL OPENCODE_BASE_URL NETWORK_NOTES RENOTIFY_HOURS AGENT_BUS_PORT \
                    BOT_ALERT_URL AGENT_BUS_TOKEN UNIFI_MCP_TOKEN OPENCODE_API_KEY NOTIFY_URLS; do
