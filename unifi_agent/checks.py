@@ -75,7 +75,13 @@ class Monitor:
         self.rf = RFCheck(mcp, cfg, state)
         self.last_check_at: float | None = None
 
+    def ignored(self, e: dict) -> bool:
+        """An IGNORE_EVENTS event or alarm (IPS/threat detections by default): never reported."""
+        return bool(self.cfg.ignore_events.search(str(e.get("event") or e.get("key") or "")))
+
     def is_error(self, e: dict) -> bool:
+        if self.ignored(e):
+            return False
         if str(e.get("severity") or "").upper() in self.cfg.alert_severities:
             return True
         return (str(e.get("category") or "").upper() not in self.cfg.ignore_categories
@@ -126,7 +132,7 @@ class Monitor:
     def alarms(self, now: float) -> list[Finding]:
         out = []
         for a in as_list(self.mcp.call_tool("list_alarms", {"site_id": self.cfg.site_id})):
-            if self.expected_conflict(a):  # 10.x raises the conflict event as an alarm too
+            if self.expected_conflict(a) or self.ignored(a):  # 10.x raises the conflict event as an alarm too
                 continue
             ident = a.get("_id") or a.get("id") or a.get("key") or a.get("msg")
             if not ident:  # nothing to name it by: a digest of its content

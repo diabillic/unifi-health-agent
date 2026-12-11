@@ -11,8 +11,10 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 # What counts as an error in UniFi's event log: these severities, or an event name like this, outside
 # the categories that are only chatter (clients roaming, connecting and disconnecting).
 ALERT_SEVERITIES = "HIGH,VERY_HIGH,CRITICAL"
-ALERT_EVENTS = r"LOST|DOWN|FAIL|ERROR|OFFLINE|DISCONNECTED|ISOLATED|RESTART|REBOOT|FAILOVER|THREAT|INTRUSION|IPS_|OVERHEAT|POE_OVERLOAD"
+ALERT_EVENTS = r"LOST|DOWN|FAIL|ERROR|OFFLINE|DISCONNECTED|ISOLATED|RESTART|REBOOT|FAILOVER|OVERHEAT|POE_OVERLOAD"
 IGNORE_CATEGORIES = "CLIENT_DEVICES"
+# Events and alarms never reported, whatever their severity: UniFi IPS/threat detections.
+IGNORE_EVENTS = r"THREAT|INTRUSION|IPS_"
 ISOLATE_NETWORKS = r"iot|camera|guest|lab"  # networks that should have no way into the main LAN
 NO_MATCH = r"(?!)"
 
@@ -57,6 +59,7 @@ class Config:
     alert_severities: list[str] = field(default_factory=lambda: ALERT_SEVERITIES.split(","))
     alert_events: re.Pattern = field(default_factory=lambda: re.compile(ALERT_EVENTS, re.I))
     ignore_categories: list[str] = field(default_factory=lambda: IGNORE_CATEGORIES.split(","))
+    ignore_events: re.Pattern = field(default_factory=lambda: re.compile(IGNORE_EVENTS, re.I))
     ip_conflict_ignore: list[str] = field(default_factory=list)  # IPs whose generated-MAC conflicts are expected
 
     # 2.4 GHz health (0 turns a part off)
@@ -110,6 +113,7 @@ class Config:
             alert_severities=[s.upper() for s in _list("ALERT_SEVERITIES", ALERT_SEVERITIES)],
             alert_events=_regex("ALERT_EVENTS", ALERT_EVENTS),
             ignore_categories=[s.upper() for s in _list("IGNORE_CATEGORIES", IGNORE_CATEGORIES)],
+            ignore_events=_regex("IGNORE_EVENTS", IGNORE_EVENTS),
             ip_conflict_ignore=_list("IP_CONFLICT_IGNORE"),
             rf_busy_percent=max(0, _int("RF_BUSY_PERCENT", 70)),
             rf_retry_percent=max(1, _int("RF_RETRY_PERCENT", 30)),

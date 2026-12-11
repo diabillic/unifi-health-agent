@@ -19,7 +19,7 @@ It only reads. The MCP server should run read-only (`UNIFI_READ_ONLY=true`) with
 |---|---|---|
 | UniFi alarms (`list_alarms`) | an alarm is active | it's archived |
 | Devices (`search_devices`) | a device isn't `ONLINE` for `DEVICE_GRACE_MINUTES` (10), so restarts and firmware updates don't alert | it's back online |
-| Event log (`list_events`) | a new event's severity is in `ALERT_SEVERITIES` (HIGH, VERY_HIGH, CRITICAL), or its name matches `ALERT_EVENTS` (lost contact, down, failed, failover, IPS, overheating...) outside `IGNORE_CATEGORIES` (client roaming and connects) | once (events are one-off) |
+| Event log (`list_events`) | a new event's severity is in `ALERT_SEVERITIES` (HIGH, VERY_HIGH, CRITICAL), or its name matches `ALERT_EVENTS` (lost contact, down, failed, failover, overheating...) outside `IGNORE_CATEGORIES` (client roaming and connects), and its name doesn't match `IGNORE_EVENTS` (IPS/threat detections: never reported, nor their alarms) | once (events are one-off) |
 | The MCP server | unreachable for `DEVICE_GRACE_MINUTES` | it answers again |
 
 UniFi has no syslog over its API: its event log is the log, and most of it is chatter (firewall
@@ -138,7 +138,7 @@ Actions**. The deploy job writes them to the container's `agent.env`.
 | `UNIFI_MCP_URL` | **yes** | The MCP server as the agent reaches it, e.g. `http://192.0.2.10:3000/mcp`. |
 | `AGENT_HOST`, `PRIORITY`, `BUS_HOST_PORT` | `AGENT_HOST` yes | See Deployment. |
 | `TIMEZONE`, `DIGEST_DAY`, `DIGEST_TIME` | no | Weekly digest schedule (default `UTC`, `sun`, `09:00`). |
-| `UNIFI_SITE`, `POLL_MINUTES`, `DEVICE_GRACE_MINUTES`, `ALERT_SEVERITIES`, `ALERT_EVENTS`, `IGNORE_CATEGORIES`, `IP_CONFLICT_IGNORE`, `RF_BUSY_PERCENT`, `RF_RETRY_PERCENT`, `RF_FLAP_COUNT`, `RF_FLAP_HOURS`, `RF_IGNORE_CLIENTS`, `ISOLATE_NETWORKS`, `BACKUP_MAX_DAYS`, `ADVICE_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL`, `NETWORK_NOTES`, `RENOTIFY_HOURS`, `AGENT_BUS_PORT`, `BOT_ALERT_URL` | no | See `.env.example` for each default. |
+| `UNIFI_SITE`, `POLL_MINUTES`, `DEVICE_GRACE_MINUTES`, `ALERT_SEVERITIES`, `ALERT_EVENTS`, `IGNORE_CATEGORIES`, `IGNORE_EVENTS`, `IP_CONFLICT_IGNORE`, `RF_BUSY_PERCENT`, `RF_RETRY_PERCENT`, `RF_FLAP_COUNT`, `RF_FLAP_HOURS`, `RF_IGNORE_CLIENTS`, `ISOLATE_NETWORKS`, `BACKUP_MAX_DAYS`, `ADVICE_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL`, `NETWORK_NOTES`, `RENOTIFY_HOURS`, `AGENT_BUS_PORT`, `BOT_ALERT_URL` | no | See `.env.example` for each default. |
 
 ## Agent bus (MCP for an assistant such as Hermes Agent)
 

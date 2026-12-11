@@ -86,6 +86,33 @@ def test_events_first_run_is_a_baseline_then_only_errors_alert(tmp_path):
     assert m.run()[0] == []  # already seen
 
 
+def test_intrusion_detections_never_alert_whatever_their_severity(tmp_path):
+    # IPS/threat detections are not alerted on, whatever severity UniFi gives them.
+    mcp, clock = FakeMCP(), Clock()
+    m = Monitor(mcp, cfg(tmp_path), State(str(tmp_path / "s.json")), clock)
+    m.run()  # baseline
+    mcp.r["list_events"] = [
+        event("t1", "THREAT_DETECTED", "HIGH", "SECURITY"),
+        event("t2", "THREAT_DETECTED", "VERY_HIGH", "SECURITY"),
+        event("t3", "IPS_ALERT", "LOW", "SECURITY"),
+        event("t4", "INTRUSION_PREVENTED", "CRITICAL", "SECURITY"),
+        event("w1", "WAN_FAILOVER", "HIGH", "INTERNET", device="Internet 1"),
+    ]
+    mcp.r["list_alarms"] = [{"_id": "a1", "key": "EVT_IPS_IpsAlert", "msg": "IPS Alert 1: ET SCAN ..."},
+                            {"_id": "a2", "key": "EVT_AP_Lost_Contact", "msg": "AP Garden AP was disconnected"}]
+    assert keys(m.run()[0]) == {"event:w1", "alarm:a2"}
+
+
+def test_ignore_events_can_be_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIFI_MCP_URL", "http://mcp:3000/mcp")
+    monkeypatch.setenv("UNIFI_MCP_TOKEN", "t")
+    assert Config.from_env().ignore_events.search("THREAT_DETECTED")
+    assert not Config.from_env().alert_events.search("THREAT_DETECTED")
+    monkeypatch.setenv("IGNORE_EVENTS", "WAN_FAILOVER")
+    c = Config.from_env()
+    assert c.ignore_events.search("WAN_FAILOVER") and not c.ignore_events.search("THREAT_DETECTED")
+
+
 def conflict(ident, ip, *macs):
     return {"id": ident, "event": "CLIENT_IP_CONFLICT", "key": "CLIENT_IP_CONFLICT", "severity": "HIGH",
             "category": "UNIFI_DEVICES", "timestamp": 1, "message_raw": "Multiple devices are using the same {IP} IP address.",
